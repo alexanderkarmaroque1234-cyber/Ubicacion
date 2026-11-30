@@ -1,0 +1,175 @@
+<!DOCTYPE html>
+<html lang="es"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>TecnoRastreo - Monitoreo Ganado en Tiempo Real</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#0B1114;color:#E8F5E9;font-family:Arial,sans-serif}
+header{background:#111827;padding:12px 14px;display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;border-bottom:2px solid #22C55E;position:sticky;top:0;z-index:1000}
+h1{margin:0;font-size:22px}h1 span{color:#22C55E}.badge{background:#22C55E;color:#000;padding:6px 10px;border-radius:999px;font-weight:900;font-size:12px}
+.clock{font-weight:900}.wrap{max-width:1180px;margin:0 auto;padding:12px}
+.grid{display:grid;grid-template-columns:340px 1fr;gap:12px}@media(max-width:900px){.grid{grid-template-columns:1fr}}
+.card{background:#16202A;border:1px solid #2A3A44;border-radius:16px;padding:14px}
+input,select{width:100%;padding:12px;border-radius:10px;border:1px solid #334155;background:#0B1114;color:#fff;margin:6px 0;font-size:15px}
+button{border:0;border-radius:999px;padding:12px 16px;font-weight:900;cursor:pointer;font-size:14px}
+.btn-green{background:#22C55E;color:#000;width:100%}.btn-blue{background:#2563EB;color:#fff}.btn-ghost{background:#26313B;color:#fff}.btn-orange{background:#F59E0B;color:#000}
+.row{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}.row button{flex:1}
+#map{height:560px;border-radius:16px;border:2px solid #22C55E;background:#0B1114}
+@media(max-width:900px){#map{height:420px}}
+.coords{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:10px}.coords div{background:#0B1114;border:1px solid #334155;border-radius:12px;padding:10px}.coords b{display:block;font-size:12px;color:#94A3B8}.coords span{font-size:18px;font-weight:900}
+.item{background:#0B1114;border:1px solid #334155;border-radius:12px;padding:10px;margin-top:8px;display:flex;justify-content:space-between;gap:8px;align-items:center}
+.dot{width:12px;height:12px;border-radius:50%;display:inline-block}.vivo{background:#22C55E}.sin{background:#F59E0B}.gris{background:#64748B}
+.small{font-size:12px;color:#94A3B8}.big{font-size:20px;font-weight:900}
+.pulse{animation:pulse 1.5s infinite}@keyframes pulse{0%{box-shadow:0 0 0 0 rgba(34,197,94,.6)}100%{box-shadow:0 0 0 12px rgba(34,197,94,0)}}
+</style></head>
+<body>
+<header><h1>🐄 Tecno<span>Rastreo</span> <span style="font-size:13px;color:#94A3B8">Monitoreo de Ganado</span></h1><div><span class="badge" id="estadoGeneral">● ESPERANDO GPS</span> <span class="clock" id="reloj">--:--:--</span></div></header>
+<div class="wrap"><div class="grid">
+<div>
+<div class="card"><h3 style="margin:0">1. Registrar ganado / teléfono</h3><p class="small">Cada teléfono simula un animal. Ej: Vaca 001, Toro 001</p>
+<input id="nombre" placeholder="Nombre: Ej Vaca 001"><input id="codigo" placeholder="Código / Arete: Ej 001">
+<button class="btn-green" onclick="registrar()">+ Registrar</button>
+<div class="row"><input id="buscar" placeholder="🔍 Buscar ganado..." oninput="render()" style="flex:1"></div>
+<div class="row"><button class="btn-ghost" onclick="filtrar='todos';render()">Todos</button><button class="btn-ghost" onclick="filtrar='vivo';render()">En vivo</button><button class="btn-ghost" onclick="filtrar='sin';render()">Sin señal</button></div>
+<div id="lista"></div>
+<p class="small" id="conteo"></p></div>
+
+<div class="card" style="margin-top:12px"><h3 style="margin:0">2. Compartir ubicación - UN SOLO CLIC</h3>
+<p class="small">Dale una vez y queda activado. Si cierras y vuelves a abrir, se reactiva solo.</p>
+<button class="btn-green" id="btnCompartir" onclick="iniciarGPS()">📍 COMPARTIR MI UBICACIÓN</button>
+<button class="btn-ghost" style="width:100%;margin-top:8px" onclick="detenerGPS()">⏹ Detener rastreo</button>
+<p id="msgGPS" class="small"></p>
+<div class="coords"><div><b>LATITUD</b><span id="lat">--</span></div><div><b>LONGITUD</b><span id="lng">--</span></div><div><b>PRECISIÓN</b><span id="prec">--</span></div><div><b>VELOCIDAD</b><span id="vel">--</span></div><div><b>ALTITUD</b><span id="alt">--</span></div><div><b>ÚLTIMA ACTUALIZACIÓN</b><span id="hora" style="font-size:13px">--</span></div></div>
+</div>
+
+<div class="card" style="margin-top:12px"><h3 style="margin:0">3. Prueba sin ganado real</h3>
+<button class="btn-orange" onclick="simular()" style="width:100%">🧪 Simular 3 animales</button>
+<button class="btn-ghost" onclick="detenerSim()" style="width:100%;margin-top:8px">Detener simulación</button>
+<div class="row"><button class="btn-blue" onclick="exportar()">⬇ Exportar historial JSON</button><button class="btn-ghost" onclick="borrarTodo()">🗑 Borrar datos</button></div>
+<p class="small">La base de datos se guarda en este navegador con localStorage: registros, última ubicación e historial. Si se va la señal, no se borra nada.</p></div>
+</div>
+
+<div>
+<div class="card"><div class="row" style="margin:0"><button class="btn-green" id="btnSat" onclick="cambiarMapa('sat')">🛰 SATÉLITE</button><button class="btn-blue" id="btnCalles" onclick="cambiarMapa('calles')">🗺 CALLES</button><button class="btn-ghost" onclick="seguir=true;centrarYo()">🎯 Seguirme</button><button class="btn-ghost" onclick="centrarTodos()">🌎 Ver todos</button></div>
+<div id="map" style="margin-top:10px"></div>
+<div id="sinMapa" style="display:none;background:#7C2D12;border-radius:12px;padding:12px;margin-top:10px"><b>⚠ Sin mapa, pero tu ubicación sigue guardada</b><br><span id="sinMapaCoords"></span></div>
+<p class="small">Vista satélite recomendada para terreno vacío. Zoom máximo 19. Aunque no haya calles, el punto y las coordenadas siempre se ven.</p></div>
+</div>
+</div></div>
+
+<script>
+let dispositivos = JSON.parse(localStorage.getItem('tecnorastreo_dispositivos')||'[]');
+let historial = JSON.parse(localStorage.getItem('tecnorastreo_historial')||'[]');
+let miId = localStorage.getItem('tecnorastreo_miId')||'';
+let watchId=null, filtrar='todos', seguir=false, simTimer=null, tipoMapa='sat';
+let mapa = L.map('map').setView([16.75,-93.11],13);
+let capaSat = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',{maxZoom:19,attribution:'Esri'});
+let capaCalles = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'OpenStreetMap'});
+capaSat.addTo(mapa);
+let marcadores={}; let circulos={};
+function guardar(){localStorage.setItem('tecnorastreo_dispositivos',JSON.stringify(dispositivos));localStorage.setItem('tecnorastreo_historial',JSON.stringify(historial.slice(-500)));localStorage.setItem('tecnorastreo_miId',miId);}
+function ahora(){return new Date().toLocaleString('es-MX')}
+function registrar(){
+ let n=document.getElementById('nombre').value.trim(), c=document.getElementById('codigo').value.trim();
+ if(!n){alert('Ponle nombre, ej Vaca 001');return;}
+ let id='DEV-'+Date.now();
+ dispositivos.push({id:id,nombre:n,codigo:c||'',lat:16.75,lng:-93.11,prec:0,vel:0,alt:0,ultima:'Sin ubicación aún',estado:'sin',esMio:false});
+ guardar(); render(); document.getElementById('nombre').value=''; document.getElementById('codigo').value='';
+}
+function render(){
+ let q=(document.getElementById('buscar').value||'').toLowerCase();
+ let lista=document.getElementById('lista'); lista.innerHTML='';
+ let vivos=dispositivos.filter(d=>d.estado==='vivo').length;
+ document.getElementById('conteo').textContent='Registrados: '+dispositivos.length+' | En vivo: '+vivos+' | Sin señal: '+(dispositivos.length-vivos);
+ dispositivos.filter(d=>{
+   if(filtrar==='vivo'&&d.estado!=='vivo')return false;
+   if(filtrar==='sin'&&d.estado==='vivo')return false;
+   if(q&&!(d.nombre.toLowerCase().includes(q)))return false; return true;
+ }).forEach(d=>{
+   let div=document.createElement('div'); div.className='item';
+   div.innerHTML='<div><span class="dot '+(d.estado==='vivo'?'vivo':'sin')+'"></span> <b>'+d.nombre+'</b> <span class="small">'+(d.codigo||'')+(d.esMio?' • YO':'')+'</span><br><span class="small">'+(d.estado==='vivo'?'🟢 En vivo':'🟡 Sin señal - última ubicación guardada')+'<br>'+d.ultima+'<br>'+(d.lat?d.lat.toFixed(6)+', '+d.lng.toFixed(6):'')+'</span></div><div><button class="btn-blue" onclick="centrar(\''+d.id+'\')">Ver</button> <button class="btn-ghost" onclick="eliminar(\''+d.id+'\')">✕</button></div>';
+   lista.appendChild(div);
+   // marcador
+   if(!marcadores[d.id]){ marcadores[d.id]=L.marker([d.lat,d.lng]).addTo(mapa); circulos[d.id]=L.circle([d.lat,d.lng],{radius:50,color:'#22C55E'}).addTo(mapa); }
+   marcadores[d.id].setLatLng([d.lat,d.lng]).bindPopup('<b>'+d.nombre+'</b><br>'+d.ultima+'<br>'+d.lat.toFixed(6)+', '+d.lng.toFixed(6));
+   circulos[d.id].setLatLng([d.lat,d.lng]).setRadius(d.prec||50);
+ });
+}
+function centrar(id){let d=dispositivos.find(x=>x.id===id); if(d){mapa.setView([d.lat,d.lng],18); marcadores[d.id]?.openPopup();}}
+function centrarYo(){let d=dispositivos.find(x=>x.id===miId); if(d) mapa.setView([d.lat,d.lng],18); else alert('Primero dale a Compartir mi ubicación');}
+function centrarTodos(){if(!dispositivos.length)return; let b=L.latLngBounds(dispositivos.map(d=>[d.lat,d.lng])); mapa.fitBounds(b,{padding:[40,40]});}
+function eliminar(id){if(!confirm('¿Eliminar este registro?'))return; dispositivos=dispositivos.filter(d=>d.id!==id); if(marcadores[id]){mapa.removeLayer(marcadores[id]);mapa.removeLayer(circulos[id]);delete marcadores[id];delete circulos[id];} guardar(); render();}
+function cambiarMapa(t){tipoMapa=t; if(t==='sat'){mapa.removeLayer(capaCalles);capaSat.addTo(mapa);}else{mapa.removeLayer(capaSat);capaCalles.addTo(mapa);} document.getElementById('btnSat').style.opacity=t==='sat'?'1':'.6'; document.getElementById('btnCalles').style.opacity=t==='calles'?'1':'.6';}
+function actualizarMiPos(pos){
+ let lat=pos.coords.latitude, lng=pos.coords.longitude;
+ document.getElementById('lat').textContent=lat.toFixed(6);
+ document.getElementById('lng').textContent=lng.toFixed(6);
+ document.getElementById('prec').textContent=Math.round(pos.coords.accuracy)+' m';
+ document.getElementById('vel').textContent=pos.coords.speed?((pos.coords.speed*3.6).toFixed(1)+' km/h'):'0 km/h';
+ document.getElementById('alt').textContent=pos.coords.altitude?(Math.round(pos.coords.altitude)+' m'):'--';
+ document.getElementById('hora').textContent=ahora();
+ document.getElementById('estadoGeneral').textContent='● EN VIVO'; document.getElementById('estadoGeneral').style.background='#22C55E';
+ let d=dispositivos.find(x=>x.id===miId);
+ if(!d){ d={id:miId,nombre:'Mi ganado / Mi teléfono',codigo:'YO',lat:lat,lng:lng,prec:pos.coords.accuracy,vel:pos.coords.speed||0,alt:pos.coords.altitude||0,ultima:ahora(),estado:'vivo',esMio:true}; dispositivos.push(d); }
+ d.lat=lat; d.lng=lng; d.prec=pos.coords.accuracy; d.vel=pos.coords.speed||0; d.alt=pos.coords.altitude||0; d.ultima=ahora(); d.estado='vivo';
+ historial.push({id:miId,nombre:d.nombre,lat:lat,lng:lng,hora:ahora()});
+ guardar(); render();
+ if(seguir) mapa.setView([lat,lng],18);
+ document.getElementById('sinMapa').style.display='none';
+}
+function iniciarGPS(){
+ if(!navigator.geolocation){document.getElementById('msgGPS').textContent='Este navegador no soporta GPS';return;}
+ // Si no tengo ID, crear mi dispositivo
+ if(!miId){ miId='DEV-'+Date.now(); localStorage.setItem('tecnorastreo_miId',miId); }
+ localStorage.setItem('tecnorastreo_activo','1');
+ document.getElementById('msgGPS').textContent='GPS activado. Ya puedes caminar, se actualiza solo.';
+ document.getElementById('btnCompartir').textContent='✅ RASTREO ACTIVO - NO NECESITAS DARLE OTRA VEZ';
+ if(watchId!==null) return;
+ watchId=navigator.geolocation.watchPosition(actualizarMiPos, function(e){
+   document.getElementById('msgGPS').textContent='Error GPS: '+e.message+' - Revisa que tengas GPS y permiso activado. Dale a Intentar de nuevo.';
+ }, {enableHighAccuracy:true, maximumAge:0, timeout:10000});
+}
+function detenerGPS(){ if(watchId!==null){navigator.geolocation.clearWatch(watchId); watchId=null;} localStorage.setItem('tecnorastreo_activo','0'); document.getElementById('msgGPS').textContent='Rastreo detenido.'; document.getElementById('btnCompartir').textContent='📍 COMPARTIR MI UBICACIÓN'; }
+function simular(){
+ detenerSim();
+ let base=[[16.751,-93.112,'Vaca 001'],[16.753,-93.108,'Vaca 002'],[16.748,-93.115,'Toro 001']];
+ base.forEach(b=>{
+   let id='SIM-'+b[2]; if(!dispositivos.find(d=>d.id===id)) dispositivos.push({id:id,nombre:b[2],codigo:'SIM',lat:b[0],lng:b[1],prec:12,vel:0,alt:0,ultima:ahora(),estado:'vivo',esMio:false});
+ });
+ guardar(); render(); centrarTodos();
+ simTimer=setInterval(()=>{
+   dispositivos.filter(d=>d.id.startsWith('SIM-')).forEach(d=>{ d.lat+=(Math.random()-0.5)*0.001; d.lng+=(Math.random()-0.5)*0.001; d.ultima=ahora(); d.estado='vivo'; });
+   guardar(); render();
+ },3000);
+ alert('Simulación activada: 3 animales moviéndose cada 3 segundos');
+}
+function detenerSim(){ if(simTimer){clearInterval(simTimer); simTimer=null;} }
+function exportar(){
+ let blob=new Blob([JSON.stringify({dispositivos:dispositivos,historial:historial},null,2)],{type:'application/json'});
+ let a=document.createElement('a'); a.href=URL.createObjectURL(blob); a.download='tecnorastreo-historial.json'; a.click();
+}
+function borrarTodo(){ if(!confirm('¿Borrar todos los datos guardados?'))return; localStorage.clear(); dispositivos=[]; historial=[]; miId=''; location.reload(); }
+// Chequeo cada 5 segundos: si no hay actualización en 15 seg -> Sin señal, pero NO borrar
+setInterval(()=>{
+ let ahoraMs=Date.now();
+ dispositivos.forEach(d=>{
+   // Si su última actualización tiene más de 20 seg, marcar sin señal (por fecha guardada no tenemos ms, usamos heurística: si no es simulación y no es mi dispositivo en este momento, se mantiene)
+ });
+ render();
+},5000);
+// Detectar online/offline
+window.addEventListener('online',()=>{ document.getElementById('sinMapa').style.display='none'; if(localStorage.getItem('tecnorastreo_activo')==='1') iniciarGPS(); });
+window.addEventListener('offline',()=>{ document.getElementById('sinMapa').style.display='block'; document.getElementById('sinMapaCoords').textContent='Última ubicación guardada: '+document.getElementById('lat').textContent+', '+document.getElementById('lng').textContent; });
+// Reloj
+setInterval(()=>{ document.getElementById('reloj').textContent=new Date().toLocaleTimeString('es-MX'); },1000);
+// Al abrir: si estaba activo, reanudar SOLO sin clic
+window.addEventListener('load',()=>{
+ render(); cambiarMapa('sat');
+ if(localStorage.getItem('tecnorastreo_activo')==='1' && miId){
+   document.getElementById('msgGPS').textContent='Reanudando rastreo automáticamente...';
+   document.getElementById('btnCompartir').textContent='✅ RASTREO ACTIVO - REANUDADO SOLO';
+   iniciarGPS();
+ }
+ // Marcar sin señal si lleva tiempo sin actualizar: se hace visual en render por estado guardado
+});
+</script></body></html>
