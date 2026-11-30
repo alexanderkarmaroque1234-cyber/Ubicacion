@@ -1,7 +1,6 @@
 <!DOCTYPE html><html lang="es"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>TecnoGanadero - Rastreo de Ganado en Tiempo Real</title>
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"><script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/paho-mqtt/1.1.0/paho-mqtt.min.js"></script>
 <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-app-compat.js"></script><script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-database-compat.js"></script>
 <style>*{box-sizing:border-box}body{margin:0;background:#0B1114;color:#E8F5E9;font-family:Arial,sans-serif}
 header{background:#111827;padding:12px 14px;display:flex;flex-wrap:wrap;gap:10px;justify-content:space-between;border-bottom:2px solid #22C55E;position:sticky;top:0;z-index:1000}
@@ -19,7 +18,17 @@ button{border:0;border-radius:999px;padding:12px 16px;font-weight:900;cursor:poi
 .stat{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;margin-top:10px}.stat div{background:#0B1114;border:1px solid #334155;border-radius:12px;padding:10px;text-align:center}.stat b{font-size:22px;display:block}
 .rol{border:2px solid #22C55E;border-radius:16px;padding:16px;text-align:center}.hidden{display:none!important}
 </style></head><body>
-<header><h1>🐄 Tecno<span>Ganadero</span> <span style="font-size:13px;color:#94A3B8">Rastreo de Ganado - Tiempo Real</span></h1><div><span class="badge" id="estadoGeneral">● PANEL</span> <b id="reloj">--:--:--</b> <button class="btn-ghost" onclick="cambiarRol()">Cambiar rol</button></div></header>
+<header><h1>🐄 Tecno<span>Ganadero</span> <span style="font-size:13px;color:#94A3B8">Rastreo de Ganado - Tiempo Real <b style="background:#F59E0B;color:#000;padding:2px 6px;border-radius:6px;font-size:11px">v2.3 MQTT</b></span></h1><div><span class="badge" id="estadoGeneral">● PANEL</span> <b id="reloj">--:--:--</b> <button class="btn-ghost" onclick="cambiarRol()">Cambiar rol</button></div></header>
+
+<div class="wrap" style="padding-bottom:0"><div class="card" style="background:#1E293B;border:2px solid #F59E0B">
+<b>🔍 DIAGNÓSTICO - Dime qué dice aquí:</b><br>
+<span class="small">MQTT (conexión entre teléfonos y computadora): </span><b id="dbgMQTT" style="color:#F59E0B">Conectando...</b><br>
+<span class="small">GPS de este dispositivo: </span><b id="dbgGPS">Sin iniciar</b><br>
+<span class="small">Último mensaje recibido: </span><b id="dbgRecibido">Ninguno todavía</b><br>
+<span class="small">Último mensaje enviado: </span><b id="dbgEnviado">Ninguno todavía</b><br>
+<button class="btn-orange" onclick="probarConexion()" style="margin-top:8px">🧪 Probar conexión - Crear Vaca de Prueba</button>
+<span class="small"> Si le das a este botón en el celular, en la computadora debe aparecer una Vaca de Prueba en menos de 10 segundos. Si no aparece, el problema es la conexión, no el GPS.</span>
+</div></div>
 <div class="wrap" id="pantallaRol"><div class="card" style="max-width:700px;margin:30px auto;text-align:center">
 <h2 style="font-size:32px;margin:0">¿Cómo vas a entrar?</h2><p class="small" style="font-size:15px">TecnoGanadero - Simulación: cada teléfono simula una vaca. El administrador ve a todas en tiempo real.</p>
 <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:16px">
@@ -28,7 +37,7 @@ button{border:0;border-radius:999px;padding:12px 16px;font-weight:900;cursor:poi
 </div></div></div>
 <div class="wrap hidden" id="pantallaApp"><div class="grid"><div>
 <div class="card" id="cardAdmin"><h3 style="margin:0">👨‍💼 Panel Administrador - Todo el ganado</h3>
-<div id="avisoFirebase" style="background:#7C2D12;border-radius:10px;padding:10px;margin-top:8px;font-size:12px;line-height:1.5"><b>⚠ Si no ves los teléfonos:</b> YA CONECTADO AUTOMATICAMENTE por MQTT. No necesitas Firebase ni cuenta. Solo abre la app en la computadora como Administrador y en los celulares como Vaca, y ya se ven todos. Si no se ven en 10 segundos, recarga la pagina.</div>
+<div id="avisoFirebase" style="background:#7C2D12;border-radius:10px;padding:10px;margin-top:8px;font-size:12px;line-height:1.5"><b>⚠ Si no ves los teléfonos:</b> falta conectar Firebase. Busca FIREBASE_CONFIG en el código y pega tus datos de Firebase. Sin Firebase solo funciona la simulación y la prueba en el mismo dispositivo.</div>
 <div class="stat"><div><b id="total">0</b><span class="small">Total</span></div><div><b id="vivos" style="color:#22C55E">0</b><span class="small">En vivo</span></div><div><b id="sinSenal" style="color:#F59E0B">0</b><span class="small">Sin señal</span></div></div>
 <p class="small">Última actualización: <b id="ultimaGeneral">--</b></p>
 <input id="buscar" placeholder="🔍 Buscar: Vaca 001..." oninput="render()">
@@ -50,35 +59,6 @@ const FIREBASE_CONFIG={apiKey:"PEGA_AQUI_TU_API_KEY",authDomain:"PEGA_AQUI_TU_PR
 let db=null; try{if(FIREBASE_CONFIG.apiKey!=="PEGA_AQUI_TU_API_KEY"){firebase.initializeApp(FIREBASE_CONFIG);db=firebase.database();}}catch(e){}
 function enviarAFirebase(d){if(!db)return;db.ref('tecnoganadero/ganado/'+d.id).set({nombre:d.nombre,lat:d.lat,lng:d.lng,prec:d.prec,ultima:d.ultima,estado:d.estado,ts:Date.now()});}
 function escucharFirebase(){if(!db)return;db.ref('tecnoganadero/ganado').on('value',snap=>{let datos=snap.val()||{};Object.values(datos).forEach(fd=>{let e=dispositivos.find(x=>x.nombre===fd.nombre);if(!e){dispositivos.push({id:'FB-'+fd.nombre.replace(/\s/g,'_'),nombre:fd.nombre,codigo:'FIREBASE',lat:fd.lat,lng:fd.lng,prec:fd.prec||0,vel:0,alt:0,ultima:fd.ultima,estado:fd.estado,esMio:false,ts:fd.ts});}else{e.lat=fd.lat;e.lng=fd.lng;e.ultima=fd.ultima;e.estado=fd.estado;}});guardar();render();});}
-
-let mqttClient=null, mqttListo=false;
-function conectarMQTT(){
-  try{
-    let idCliente='TG-'+Math.random().toString(36).slice(2,8);
-    mqttClient=new Paho.MQTT.Client('broker.hivemq.com',8884,'/mqtt',idCliente);
-    mqttClient.onConnectionLost=(e)=>{mqttListo=false; setTimeout(conectarMQTT,5000);};
-    mqttClient.onMessageArrived=(msg)=>{
-      try{
-        let fd=JSON.parse(msg.payloadString);
-        if(fd.id===miId) return;
-        let existente=dispositivos.find(x=>x.id===fd.id);
-        if(!existente){ dispositivos.push({id:fd.id,nombre:fd.nombre,codigo:'MQTT',lat:fd.lat,lng:fd.lng,prec:fd.prec||0,vel:0,alt:0,ultima:fd.ultima,estado:fd.estado,esMio:false,ts:fd.ts}); }
-        else { existente.lat=fd.lat; existente.lng=fd.lng; existente.prec=fd.prec||0; existente.ultima=fd.ultima; existente.estado=fd.estado; existente.nombre=fd.nombre; }
-        guardar(); render();
-      }catch(e){}
-    };
-    mqttClient.connect({useSSL:true, onSuccess:()=>{ mqttListo=true; mqttClient.subscribe('tecnoganadero/ganado/#'); }, onFailure:()=>{ setTimeout(conectarMQTT,5000); }});
-  }catch(e){}
-}
-function publicarMQTT(d){
-  if(!mqttClient||!mqttListo) return;
-  try{
-    let msg=new Paho.MQTT.Message(JSON.stringify({id:d.id,nombre:d.nombre,lat:d.lat,lng:d.lng,prec:d.prec,ultima:d.ultima,estado:d.estado,ts:Date.now()}));
-    msg.destinationName='tecnoganadero/ganado/'+d.id;
-    msg.retained=true;
-    mqttClient.send(msg);
-  }catch(e){}
-}
 let rol=localStorage.getItem('tg_rol')||'';let dispositivos=JSON.parse(localStorage.getItem('tecnorastreo_dispositivos')||'[]');let historial=JSON.parse(localStorage.getItem('tecnorastreo_historial')||'[]');let miId=localStorage.getItem('tecnorastreo_miId')||'';let watchId=null,filtrar='todos',seguir=false,simTimer=null;let mapa=null,capaSat=null,capaCalles=null,marcadores={},circulos={};
 function guardar(){localStorage.setItem('tecnorastreo_dispositivos',JSON.stringify(dispositivos));localStorage.setItem('tecnorastreo_historial',JSON.stringify(historial.slice(-500)));localStorage.setItem('tecnorastreo_miId',miId);localStorage.setItem('tg_rol',rol);}
 function ahora(){return new Date().toLocaleString('es-MX')}
@@ -86,15 +66,16 @@ function cambiarRol(){localStorage.removeItem('tg_rol');localStorage.setItem('te
 function initMapa(){if(mapa)return;mapa=L.map('map').setView([16.75,-93.11],13);capaSat=L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',{maxZoom:19,attribution:'Esri'}).addTo(mapa);capaCalles=L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'OSM'});setTimeout(()=>mapa.invalidateSize(),300);}
 function entrarAdmin(){let c=document.getElementById('claveAdmin').value.trim();if(c!=='tecnoganadero'){alert('Clave incorrecta. Usa: tecnoganadero');return;}rol='admin';guardar();mostrarApp();}
 function entrarVaca(){let n=document.getElementById('nombreVaca').value.trim();if(!n){alert('Ponle nombre, ej Vaca 001');return;}rol='vaca';if(!miId){miId='DEV-'+Date.now();localStorage.setItem('tecnorastreo_miId',miId);}let d=dispositivos.find(x=>x.id===miId);if(!d){dispositivos.push({id:miId,nombre:n,codigo:'',lat:16.75,lng:-93.11,prec:0,vel:0,alt:0,ultima:'Sin ubicación aún',estado:'sin',esMio:true,ts:0});}else{d.nombre=n;}guardar();mostrarApp();}
-function mostrarApp(){document.getElementById('pantallaRol').classList.add('hidden');document.getElementById('pantallaApp').classList.remove('hidden');document.getElementById('cardAdmin').style.display=rol==='admin'?'block':'none';document.getElementById('cardVaca').style.display=rol==='vaca'?'block':'none';document.getElementById('estadoGeneral').textContent=rol==='admin'?'● ADMINISTRADOR - VIENDO TODO':'● DISPOSITIVO / VACA';let mio=dispositivos.find(x=>x.id===miId);if(mio)document.getElementById('miNombre').textContent=mio.nombre;initMapa();render(); conectarMQTT();if(rol==='admin')escucharFirebase();if(rol==='vaca'&&localStorage.getItem('tecnorastreo_activo')==='1')iniciarGPS();setInterval(()=>{dispositivos=JSON.parse(localStorage.getItem('tecnorastreo_dispositivos')||'[]');render();},3000);}
+function mostrarApp(){document.getElementById('pantallaRol').classList.add('hidden');document.getElementById('pantallaApp').classList.remove('hidden');document.getElementById('cardAdmin').style.display=rol==='admin'?'block':'none';document.getElementById('cardVaca').style.display=rol==='vaca'?'block':'none';document.getElementById('estadoGeneral').textContent=rol==='admin'?'● ADMINISTRADOR - VIENDO TODO':'● DISPOSITIVO / VACA';let mio=dispositivos.find(x=>x.id===miId);if(mio)document.getElementById('miNombre').textContent=mio.nombre;initMapa();render();if(rol==='admin')escucharFirebase();if(rol==='vaca'&&localStorage.getItem('tecnorastreo_activo')==='1')iniciarGPS();setInterval(()=>{dispositivos=JSON.parse(localStorage.getItem('tecnorastreo_dispositivos')||'[]');render();},3000);}
 function render(){let q=((document.getElementById('buscar')?.value)||'').toLowerCase();let lista=document.getElementById('lista');if(!lista)return;lista.innerHTML='';let vivos=dispositivos.filter(d=>d.estado==='vivo').length;let el=document.getElementById('total');if(el){el.textContent=dispositivos.length;document.getElementById('vivos').textContent=vivos;document.getElementById('sinSenal').textContent=dispositivos.length-vivos;document.getElementById('ultimaGeneral').textContent=dispositivos.length?dispositivos.map(d=>d.ultima).sort().pop():'--';}
 dispositivos.filter(d=>{if(filtrar==='vivo'&&d.estado!=='vivo')return false;if(filtrar==='sin'&&d.estado==='vivo')return false;if(q&&!d.nombre.toLowerCase().includes(q))return false;return true;}).forEach(d=>{if(rol==='vaca'&&d.id!==miId)return;let div=document.createElement('div');div.className='item';div.innerHTML='<div><span class="dot '+(d.estado==='vivo'?'vivo':'sin')+'"></span> <b>'+d.nombre+'</b><br><span class="small">'+(d.estado==='vivo'?'🟢 En vivo':'🟡 Sin señal - última ubicación')+'<br>'+d.ultima+'<br>'+(d.lat?d.lat.toFixed(6)+', '+d.lng.toFixed(6):'')+'</span></div><div><button class="btn-blue" onclick="centrar(\''+d.id+'\')">Ver</button></div>';lista.appendChild(div);});
 dispositivos.forEach(d=>{if(rol==='vaca'&&d.id!==miId){if(marcadores[d.id]){mapa.removeLayer(marcadores[d.id]);mapa.removeLayer(circulos[d.id]);delete marcadores[d.id];}return;}if(!marcadores[d.id]){marcadores[d.id]=L.marker([d.lat,d.lng]).addTo(mapa);circulos[d.id]=L.circle([d.lat,d.lng],{radius:50,color:'#22C55E'}).addTo(mapa);}marcadores[d.id].setLatLng([d.lat,d.lng]).bindPopup('<b>'+d.nombre+'</b><br>'+d.ultima+'<br>'+d.lat.toFixed(6)+', '+d.lng.toFixed(6));circulos[d.id].setLatLng([d.lat,d.lng]).setRadius(d.prec||50);});}
 function centrar(id){let d=dispositivos.find(x=>x.id===id);if(d&&mapa){mapa.setView([d.lat,d.lng],18);marcadores[d.id]?.openPopup();}}
 function centrarTodos(){if(!dispositivos.length||!mapa)return;let v=dispositivos.filter(d=>rol==='admin'||d.id===miId);if(!v.length)return;mapa.fitBounds(L.latLngBounds(v.map(d=>[d.lat,d.lng])),{padding:[40,40]});}
 function cambiarMapa(t){if(!mapa)return;if(t==='sat'){mapa.removeLayer(capaCalles);capaSat.addTo(mapa);}else{mapa.removeLayer(capaSat);capaCalles.addTo(mapa);}}
-function actualizarMiPos(pos){let lat=pos.coords.latitude,lng=pos.coords.longitude;document.getElementById('lat').textContent=lat.toFixed(6);document.getElementById('lng').textContent=lng.toFixed(6);document.getElementById('prec').textContent=Math.round(pos.coords.accuracy)+' m';document.getElementById('vel').textContent=pos.coords.speed?((pos.coords.speed*3.6).toFixed(1)+' km/h'):'0 km/h';document.getElementById('alt').textContent=pos.coords.altitude?(Math.round(pos.coords.altitude)+' m'):'--';document.getElementById('hora').textContent=ahora();let d=dispositivos.find(x=>x.id===miId);if(!d){d={id:miId,nombre:'Vaca',codigo:'',lat:lat,lng:lng,prec:pos.coords.accuracy,vel:0,alt:0,ultima:ahora(),estado:'vivo',esMio:true,ts:Date.now()};dispositivos.push(d);}d.lat=lat;d.lng=lng;d.prec=pos.coords.accuracy;d.ultima=ahora();d.estado='vivo';d.ts=Date.now();historial.push({id:miId,nombre:d.nombre,lat:lat,lng:lng,hora:ahora()});guardar();enviarAFirebase(d);publicarMQTT(d);render();if(seguir&&mapa)mapa.setView([lat,lng],18);}
-function iniciarGPS(){if(!navigator.geolocation){alert('No soporta GPS');return;}if(!miId){miId='DEV-'+Date.now();localStorage.setItem('tecnorastreo_miId',miId);}localStorage.setItem('tecnorastreo_activo','1');document.getElementById('msgGPS').textContent='GPS activado. Compartiendo al administrador.';document.getElementById('btnCompartir').textContent='✅ COMPARTIENDO EN VIVO';if(watchId!==null)return;watchId=navigator.geolocation.watchPosition(actualizarMiPos,e=>{document.getElementById('msgGPS').textContent='Error GPS: '+e.message;},{enableHighAccuracy:true,maximumAge:0,timeout:10000});}
+function actualizarMiPos(pos){let lat=pos.coords.latitude,lng=pos.coords.longitude;document.getElementById('lat').textContent=lat.toFixed(6);document.getElementById('lng').textContent=lng.toFixed(6);document.getElementById('prec').textContent=Math.round(pos.coords.accuracy)+' m';document.getElementById('vel').textContent=pos.coords.speed?((pos.coords.speed*3.6).toFixed(1)+' km/h'):'0 km/h';document.getElementById('alt').textContent=pos.coords.altitude?(Math.round(pos.coords.altitude)+' m'):'--';document.getElementById('hora').textContent=ahora();let d=dispositivos.find(x=>x.id===miId);if(!d){d={id:miId,nombre:'Vaca',codigo:'',lat:lat,lng:lng,prec:pos.coords.accuracy,vel:0,alt:0,ultima:ahora(),estado:'vivo',esMio:true,ts:Date.now()};dispositivos.push(d);}d.lat=lat;d.lng=lng;d.prec=pos.coords.accuracy;d.ultima=ahora();d.estado='vivo';d.ts=Date.now();historial.push({id:miId,nombre:d.nombre,lat:lat,lng:lng,hora:ahora()});guardar();enviarAFirebase(d);render();if(seguir&&mapa)mapa.setView([lat,lng],18);}
+function probarConexion(){ let d={id:'PRUEBA-'+Date.now(),nombre:'Vaca de Prueba',lat:16.751,lng:-93.112,prec:10,ultima:ahora(),estado:'vivo'}; if(mqttClient&&mqttListo){ publicarMQTT(d); alert('Mensaje de prueba enviado. Mira la computadora, debe aparecer Vaca de Prueba.'); } else { alert('MQTT todavía no está conectado. Espera a que diga CONECTADO. Si sigue en Conectando, es tu internet o el navegador bloqueó el servidor.'); } }
+function iniciarGPS(){if(!navigator.geolocation){alert('No soporta GPS');return;}if(!miId){miId='DEV-'+Date.now();localStorage.setItem('tecnorastreo_miId',miId);}localStorage.setItem('tecnorastreo_activo','1');document.getElementById('dbgGPS').textContent='✅ GPS ACTIVADO - Compartiendo'; document.getElementById('msgGPS').textContent='GPS activado. Compartiendo al administrador.';document.getElementById('btnCompartir').textContent='✅ COMPARTIENDO EN VIVO';if(watchId!==null)return;watchId=navigator.geolocation.watchPosition(actualizarMiPos,e=>{document.getElementById('msgGPS').textContent='Error GPS: '+e.message;},{enableHighAccuracy:true,maximumAge:0,timeout:10000});}
 function detenerGPS(){if(watchId!==null){navigator.geolocation.clearWatch(watchId);watchId=null;}localStorage.setItem('tecnorastreo_activo','0');}
 function simular(){detenerSim();let base=[['Vaca 001',16.751,-93.112],['Vaca 002',16.753,-93.108],['Vaca 003',16.748,-93.115],['Toro 001',16.755,-93.105],['Vaca 004',16.749,-93.110]];base.forEach(b=>{let id='SIM-'+b[0];if(!dispositivos.find(d=>d.id===id))dispositivos.push({id:id,nombre:b[0],codigo:'SIM',lat:b[1],lng:b[2],prec:12,vel:0,alt:0,ultima:ahora(),estado:'vivo',esMio:false,ts:Date.now()});});guardar();render();centrarTodos();simTimer=setInterval(()=>{dispositivos.filter(d=>d.id.startsWith('SIM-')).forEach(d=>{d.lat+=(Math.random()-0.5)*0.001;d.lng+=(Math.random()-0.5)*0.001;d.ultima=ahora();d.estado='vivo';});guardar();render();},3000);alert('Simulación: 5 vacas moviéndose cada 3 segundos');}
 function detenerSim(){if(simTimer){clearInterval(simTimer);simTimer=null;}}
@@ -103,3 +84,4 @@ function borrarTodo(){if(!confirm('¿Borrar todos los datos?'))return;localStora
 setInterval(()=>{document.getElementById('reloj').textContent=new Date().toLocaleTimeString('es-MX');},1000);
 window.addEventListener('load',()=>{if(rol)mostrarApp();});
 </script></body></html>
+
