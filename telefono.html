@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Teléfono / Collar • TecnoRastreo</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div class="wrap">
+    <div style="display:flex;justify-content:space-between;margin-bottom:12px">
+      <a href="index.html" style="color:var(--ink);font-weight:700;text-decoration:none">← Inicio</a>
+      <a href="admin.html" style="color:var(--ink);font-weight:700;text-decoration:none">Mapa Admin →</a>
+    </div>
+
+    <div class="card">
+      <h2>📱 Teléfono / Simulación de Collar</h2>
+      <p class="muted">
+        Registra el animal o teléfono y transmite su ubicación geográfica cada <b>3 segundos</b>.
+      </p>
+
+      <label for="nombre">Nombre del animal / dispositivo</label>
+      <input id="nombre" placeholder="Ej. Vaca 01 - Potrero Norte">
+
+      <label for="numero">Número telefónico</label>
+      <input id="numero" type="tel" placeholder="Ej. 9611234567">
+
+      <label for="tipo">Categoría</label>
+      <select id="tipo">
+        <option value="Ganado (Collar / Teléfono)">Ganado (Collar / Teléfono)</option>
+        <option value="Vaca / Res">Vaca / Res</option>
+        <option value="Operador / Vaquero">Operador / Vaquero</option>
+      </select>
+
+      <label for="collar_id">ID de collar / Tecnoganadero (opcional)</label>
+      <input id="collar_id" placeholder="Ej. COL-TG-001">
+
+      <button class="btn-full" onclick="registrar()">1. Registrar dispositivo</button>
+      <p id="msgReg" class="muted"></p>
+    </div>
+
+    <div class="card">
+      <h3>📡 Envío en tiempo real (cada 3s)</h3>
+      <button class="btn-green btn-full" onclick="iniciarEnvio()">2. Iniciar envío cada 3 segundos</button>
+      <button class="btn-sec btn-full" onclick="detenerEnvio()">Detener envío</button>
+      <p id="estado" class="muted">Estado: inactivo.</p>
+      <p id="dist" class="muted"></p>
+      <p id="contador" class="muted">Puntos guardados en historial: 0</p>
+    </div>
+  </div>
+
+  <script src="app.js"></script>
+  <script>
+    const INTERVALO_MS = 3000;
+    let timer = null;
+    let enviados = 0;
+
+    async function registrar() {
+      const res = await TecnoDB.registrarTelefono({
+        nombre: document.getElementById("nombre").value,
+        numero: document.getElementById("numero").value,
+        tipo: document.getElementById("tipo").value,
+        collar_id: document.getElementById("collar_id").value
+      });
+      document.getElementById("msgReg").innerHTML = res.ok
+        ? `<span class="ok">✅ ${res.msg}</span>`
+        : `<span class="alert">⚠️ ${res.msg}</span>`;
+    }
+
+    async function enviarPunto() {
+      const numero = document.getElementById("numero").value.trim();
+      if (!numero) return;
+
+      if (!("geolocation" in navigator)) {
+        document.getElementById("estado").innerHTML = '<span class="alert">Tu navegador no soporta GPS/Geolocalización.</span>';
+        return;
+      }
+
+      navigator.geolocation.getCurrentPosition(
+        async (pos) => {
+          const r = await TecnoDB.guardarUbicacion({
+            numero,
+            nombre: document.getElementById("nombre").value.trim(),
+            collar_id: document.getElementById("collar_id").value.trim(),
+            lat: pos.coords.latitude,
+            lon: pos.coords.longitude,
+            precision: pos.coords.accuracy || 0,
+            velocidad: pos.coords.speed || 0
+          });
+
+          if (r.pausado) {
+            document.getElementById("estado").innerHTML = `<span class="warn">⏸️ ${r.msg}</span>`;
+            return;
+          }
+
+          enviados += 1;
+          document.getElementById("estado").innerHTML =
+            `<span class="ok">🟢 Enviado (${r.fecha})</span>: ${pos.coords.latitude.toFixed(6)}, ${pos.coords.longitude.toFixed(6)} (±${Math.round(pos.coords.accuracy || 0)}m)`;
+          document.getElementById("dist").innerHTML = r.alerta
+            ? `<span class="alert">🚨 FUERA DE RANGO: ${r.distancia_km} km (límite ${r.radio_km} km)</span>`
+            : `<span class="ok">✅ Dentro del rango: ${r.distancia_km} km / ${r.radio_km} km</span>`;
+          document.getElementById("contador").textContent = `Puntos guardados en historial: ${enviados}`;
+        },
+        (err) => {
+          document.getElementById("estado").innerHTML = `<span class="alert">❌ Activa el GPS / permiso de ubicación: ${err.message}</span>`;
+        },
+        { enableHighAccuracy: true, maximumAge: 1000, timeout: 2800 }
+      );
+    }
+
+    async function iniciarEnvio() {
+      const numero = document.getElementById("numero").value.trim();
+      if (!numero) {
+        alert("Escribe primero el número telefónico.");
+        return;
+      }
+      await TecnoDB.setControl(numero, true);
+      detenerEnvio();
+      enviarPunto();
+      timer = setInterval(enviarPunto, INTERVALO_MS);
+    }
+
+    function detenerEnvio() {
+      if (timer) {
+        clearInterval(timer);
+        timer = null;
+      }
+      document.getElementById("estado").textContent = "Estado: envío detenido.";
+    }
+  </script>
+</body>
+</html>
