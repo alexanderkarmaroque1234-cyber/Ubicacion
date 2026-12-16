@@ -1,0 +1,44 @@
+
+<!DOCTYPE html><html lang="es"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Admin - TecnoRastreo</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"><script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<style>body{font-family:Arial;margin:0;background:#FFF8EE;color:#4A2C1A} header{background:#4A2C1A;color:#fff;padding:14px 20px;display:flex;justify-content:space-between} #map{height:58vh} .grid{display:grid;grid-template-columns:1fr 1fr;gap:12px;padding:12px} .card{background:#fff;border:2px solid #E8D5B7;border-radius:16px;padding:14px} .rojo{background:#FEE2E2;border-color:#FCA5A5} button{padding:10px 14px;border:0;border-radius:10px;background:#2563EB;color:#fff;font-weight:bold;cursor:pointer} input{padding:10px;border:2px solid #E8D5B7;border-radius:10px;width:100%} @media(max-width:700px){.grid{grid-template-columns:1fr}}</style></head>
+<body><header><b>🖥️ TecnoRastreo - Administrador</b><span id="reloj">Actualizando cada 5 seg...</span></header>
+<div id="map"></div>
+<div class="grid">
+<div class="card"><h3>📍 Punto Central + Radio</h3><p>Haz <b>clic en el mapa</b> para mover el punto central. Radio actual: <b id="radioTxt">2 km</b></p><label>Radio (km)</label><input id="radio" type="number" value="2" step="0.1"><br><br><button onclick="guardarCentro()">Guardar Centro y Radio</button><p id="centroTxt"></p></div>
+<div class="card"><h3>🚨 Alertas (fuera de 2 km)</h3><div id="alertas">Sin alertas</div></div>
+<div class="card"><h3>📱 Teléfonos Registrados</h3><div id="lista"></div></div>
+<div class="card"><h3>📜 Historial</h3><select id="selHist" style="width:100%;padding:10px"></select><button onclick="verHist()" style="margin-top:8px">Ver historial</button><div id="hist" style="max-height:180px;overflow:auto;margin-top:10px"></div></div>
+</div>
+<script>
+let map=L.map('map').setView([16.75,-93.11],13);
+L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}').addTo(map);
+let centroMarker=null, circulo=null, markers={}; let centro={lat:16.75,lon:-93.11,radio_km:2};
+async function cargar(){
+ let r=await fetch('/api/ultimas'); let j=await r.json(); centro=j.centro;
+ document.getElementById('radioTxt').innerText=centro.radio_km+' km';
+ document.getElementById('centroTxt').innerText='Centro: '+centro.lat+', '+centro.lon+' - '+centro.nombre;
+ if(!centroMarker){centroMarker=L.marker([centro.lat,centro.lon]).addTo(map).bindPopup('📍 PUNTO CENTRAL'); circulo=L.circle([centro.lat,centro.lon],{radius:centro.radio_km*1000,color:'#2563EB',fillOpacity:0.12}).addTo(map);}
+ else{centroMarker.setLatLng([centro.lat,centro.lon]); circulo.setLatLng([centro.lat,centro.lon]); circulo.setRadius(centro.radio_km*1000);}
+ let html='', sel='<option value="">Elige un teléfono</option>';
+ j.dispositivos.forEach(d=>{
+   sel+=`<option value="${d.numero}">${d.nombre} (${d.numero})</option>`;
+   let fuera=d.alerta==1; let color=fuera?'🔴':'🟢';
+   html+=`<div style="border:1px solid #E8D5B7;border-radius:10px;padding:8px;margin:6px 0">${color} <b>${d.nombre||'Sin nombre'}</b> - ${d.numero}<br>${d.lat?d.lat.toFixed(5)+', '+d.lon.toFixed(5)+' • '+d.distancia_km+' km • '+d.fecha:'Sin ubicación aún'}</div>`;
+   if(d.lat){
+     if(!markers[d.numero]) markers[d.numero]=L.marker([d.lat,d.lon]).addTo(map);
+     else markers[d.numero].setLatLng([d.lat,d.lon]);
+     markers[d.numero].bindPopup(`<b>${d.nombre}</b><br>${d.numero}<br>${d.distancia_km} km del centro ${fuera?'🚨 FUERA':''}`);
+     if(fuera){ new Audio('https://actions.google.com/sounds/v1/alarms/beep_short.ogg').play().catch(()=>{}); }
+   }
+ });
+ document.getElementById('lista').innerHTML=html||'Ningún teléfono registrado';
+ document.getElementById('selHist').innerHTML=sel;
+ let a=await (await fetch('/api/alertas')).json();
+ document.getElementById('alertas').innerHTML=a.length?a.map(x=>`<div style="color:#B91C1C;font-weight:bold">🚨 ${x.nombre} (${x.numero}) - ${x.distancia_km} km - ${x.fecha}</div>`).join(''):'🟢 Todos dentro del rango';
+}
+map.on('click',e=>{centro.lat=e.latlng.lat; centro.lon=e.latlng.lng; if(centroMarker) centroMarker.setLatLng(e.latlng); if(circulo) circulo.setLatLng(e.latlng); document.getElementById('centroTxt').innerText='Nuevo centro: '+centro.lat.toFixed(5)+', '+centro.lon.toFixed(5)+' (pulsa Guardar)';});
+async function guardarCentro(){let r=await fetch('/api/centro',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({lat:centro.lat,lon:centro.lon,radio_km:parseFloat(document.getElementById('radio').value),nombre:'Punto Central'})});alert('Centro guardado'); cargar();}
+async function verHist(){let n=document.getElementById('selHist').value; if(!n) return; let h=await (await fetch('/api/historial/'+n)).json(); document.getElementById('hist').innerHTML=h.map(x=>`${x.fecha} - ${x.lat.toFixed(5)}, ${x.lon.toFixed(5)} - ${x.distancia_km} km ${x.alerta?'🚨':''}`).join('<br>')||'Sin historial';}
+cargar(); setInterval(cargar,5000);
+</script></body></html>
